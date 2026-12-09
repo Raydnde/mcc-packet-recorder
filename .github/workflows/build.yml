@@ -1,0 +1,71 @@
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write      # create releases
+  id-token: write      # sign the build provenance
+  attestations: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: gradle/actions/wrapper-validation@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - run: ./gradlew build --no-daemon
+
+      - name: Checksums
+        run: |
+          cd build/libs
+          sha256sum *.jar > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mccpacketrec
+          path: |
+            build/libs/*.jar
+            build/libs/SHA256SUMS
+
+      # Signed proof "this jar was built by this repo's workflow from this commit".
+      - name: Build provenance
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: build/libs/*.jar
+
+      # One release per version: bump `version` in gradle.properties to publish a new one.
+      - name: Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(grep '^version=' gradle.properties | cut -d= -f2)
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; bump version in gradle.properties to publish a new one."
+            exit 0
+          fi
+          jar=$(cd build/libs && ls *.jar)
+          sum=$(cut -d' ' -f1 build/libs/SHA256SUMS)
+          {
+            echo "Built by GitHub Actions from commit $GITHUB_SHA ([build log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID))."
+            echo
+            echo "**SHA-256 of \`$jar\`:** \`$sum\`"
+            echo
+            echo "### Verify"
+            echo "1. The download is intact: its SHA-256 equals the one above (\`sha256sum $jar\`; Windows PowerShell: \`Get-FileHash $jar\`)."
+            echo "2. It is exactly this source (reproducible build): \`git clone $GITHUB_SERVER_URL/$GITHUB_REPOSITORY && cd ${GITHUB_REPOSITORY#*/} && git checkout $tag && ./gradlew build\` with JDK 25, then \`build/libs/$jar\` has the same SHA-256."
+            echo "3. GitHub's signed provenance: \`gh attestation verify $jar --repo $GITHUB_REPOSITORY\`."
+          } > notes.md
+          gh release create "$tag" build/libs/*.jar build/libs/SHA256SUMS \
+            --target "$GITHUB_SHA" --title "MCC Packet Recorder $version" --notes-file notes.md

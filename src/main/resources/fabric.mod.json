@@ -1,0 +1,15 @@
+{
+	"schemaVersion": 1,
+	"id": "mccpacketrec",
+	"version": "${version}",
+	"name": "MCC Packet Recorder",
+	"description": "Records every packet of your MCC Island connections (and nothing else) to packet-recordings/ in the game folder. No IP addresses, tokens or cookies are written.",
+	"license": "MIT",
+	"environment": "client",
+	"mixins": ["mccpacketrec.mixins.json"],
+	"depends": {
+		"fabricloader": ">=0.19.0",
+		"minecraft": "~26.3",
+		"java": ">=25"
+	}
+}
